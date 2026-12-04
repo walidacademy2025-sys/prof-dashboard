@@ -307,7 +307,7 @@ export default function Packs() {
   return (
     <Box sx={{ display: 'grid', gap: 3 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
-        <Box><Typography variant="h5" fontWeight={800}>حزمي</Typography>
+        <Box><Typography variant="h5" fontWeight={800}>باقاتي</Typography>
           <Typography color="text.secondary">اجمع عدة دورات في حزمة واحدة مع تخفيض لكل دورة.</Typography></Box>
         <Button variant="contained" startIcon={<Add />} onClick={() => setForm({ pack: null })} sx={{ height: 48 }}>إنشاء حزمة</Button>
       </Box>
