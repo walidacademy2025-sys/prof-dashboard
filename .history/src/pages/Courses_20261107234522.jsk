@@ -1,0 +1,10 @@
+
+﻿
+courses:1 Uncaught (in promise) Error: Could not establish connection. Receiving end does not exist.
+Courses.jsx:53 
+ GET https://walid-academy.com/courses/me 500 (Internal Server Error)
+Promise.then		
+(anonymous)	@	Courses.jsx:53
+(anonymous)	@	Courses.jsx:56
+postMessage		
+(anonymous)	@	main.jsx:62
