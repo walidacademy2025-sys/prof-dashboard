@@ -19,7 +19,7 @@ import { useMyCourses, flattenCourses } from '../myCourses';
 //   POST   /packs/update   form-data : id + mêmes champs ; image = chaîne obligatoire (+ fichier optionnel pour la remplacer)
 //   DELETE /packs/:id      (refusé par le serveur si le pack a des achats)
 //   items = JSON [{ "course_id": 101, "reduction": 15 }]  (reduction de 0 à 100, pas de doublon, دورات du prof uniquement)
-//   ⚠️ une حزمة se rattache à une شعبة via "filer_id" — jamais de "matier_id" sur un pack (ça, c'est pour les دورات).
+//   ⚠️ une باقة se rattache à une شعبة via "filer_id" — jamais de "matier_id" sur un pack (ça, c'est pour les دورات).
 //
 // Le pack.items.course ne contient que les champs de base de la دورة (pas d'objet "matier" ni de "counts") :
 // PackItemsDialog complète ces infos en fusionnant avec le cache de /courses/me (useMyCourses).
@@ -173,7 +173,7 @@ function PackFormDialog({ pack, matieres, onClose, onSaved }) {
     if (!f.title.trim() || String(f.price).trim() === '' || !f.description.trim() || f.filer_id === '') return notify('أكمل جميع الحقول المطلوبة', 'error');
     if (f.title.trim().length < 3) return notify('عنوان الباقة يجب أن يكون 3 أحرف على الأقل', 'error');
     if (Number.isNaN(Number(f.price)) || Number(f.price) < 0) return notify('السعر غير صالح', 'error');
-    if (!edit && !file) return notify('اختر صورة للحزمة', 'error');
+    if (!edit && !file) return notify('اختر صورة للباقة', 'error');
     if (file && !/^image\//.test(file.type)) return notify('الملف المختار ليس صورة', 'error');
     const ids = Object.keys(sel);
     if (!ids.length) return notify('اختر دورة واحدة على الأقل', 'error');
@@ -183,7 +183,7 @@ function PackFormDialog({ pack, matieres, onClose, onSaved }) {
     const fd = new FormData();
     if (edit) fd.append('id', String(pack.id));
     fd.append('title', f.title.trim()); fd.append('price', String(f.price)); fd.append('description', f.description.trim());
-    fd.append('filer_id', String(f.filer_id));          // (sic) clé du backend : « filer_id » — PAS matier_id (une حزمة se rattache à une شعبة, pas à une مادة)
+    fd.append('filer_id', String(f.filer_id));          // (sic) clé du backend : « filer_id » — PAS matier_id (une باقة se rattache à une شعبة, pas à une مادة)
     fd.append('teacher_id', String(teacherId));         // exigé, puis remplacé par l'id du token côté serveur
     fd.append('courses', JSON.stringify(payload));       // ex. [{ "id": 2, "reduction": 25 }]
     if (file) fd.append('image', file);                  // fichier = nouvelle image (obligatoire à la création)
@@ -201,9 +201,9 @@ function PackFormDialog({ pack, matieres, onClose, onSaved }) {
 
   return (
     <Dialog open onClose={() => { if (!busy) onClose(); }} fullWidth maxWidth="sm" PaperProps={{ component: 'form', onSubmit: submit }}>
-      <DialogTitle fontWeight={700}>{edit ? 'تعديل الباقة' : 'إنشاء حزمة'}</DialogTitle>
+      <DialogTitle fontWeight={700}>{edit ? 'تعديل الباقة' : 'إنشاء باقة'}</DialogTitle>
       <DialogContent sx={{ display: 'grid', gap: 2, pt: '8px !important' }}>
-        {!filieres.length && <Alert severity="warning">لا توجد مواد مصرّح لك بتدريسها، لا يمكن إنشاء حزمة.</Alert>}
+        {!filieres.length && <Alert severity="warning">لا توجد مواد مصرّح لك بتدريسها، لا يمكن إنشاء باقة.</Alert>}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
           <Box sx={{ width: 96, height: 96, flex: 'none', borderRadius: '16px', overflow: 'hidden', bgcolor: 'primary.light', display: 'grid', placeItems: 'center', color: 'primary.main' }}>
             {preview ? <Box component="img" src={preview} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <PhotoCamera />}
@@ -308,8 +308,8 @@ export default function Packs() {
     <Box sx={{ display: 'grid', gap: 3 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
         <Box><Typography variant="h5" fontWeight={800}>باقاتي</Typography>
-          <Typography color="text.secondary">اجمع عدة دورات في حزمة واحدة مع تخفيض لكل دورة.</Typography></Box>
-        <Button variant="contained" startIcon={<Add />} onClick={() => setForm({ pack: null })} sx={{ height: 48 }}>إنشاء حزمة</Button>
+          <Typography color="text.secondary">اجمع عدة دورات في باقة واحدة مع تخفيض لكل دورة.</Typography></Box>
+        <Button variant="contained" startIcon={<Add />} onClick={() => setForm({ pack: null })} sx={{ height: 48 }}>إنشاء باقة</Button>
       </Box>
       {err && <Alert severity="error">{err}</Alert>}
       {packs === null && !err && (
@@ -319,7 +319,7 @@ export default function Packs() {
       {packs && !packs.length && (
         <Paper sx={{ p: 4, textAlign: 'center', borderRadius: '28px', boxShadow: 'none' }}>
           <Typography color="text.secondary" mb={2}>لا توجد حزم بعد. ابدأ بإنشاء حزمتك الأولى.</Typography>
-          <Button variant="contained" startIcon={<Add />} onClick={() => setForm({ pack: null })}>إنشاء حزمة</Button>
+          <Button variant="contained" startIcon={<Add />} onClick={() => setForm({ pack: null })}>إنشاء باقة</Button>
         </Paper>)}
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 2.5 }}>
         {packs?.map((p, i) => (
