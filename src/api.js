@@ -28,14 +28,16 @@ export const mediaUrl = src => {
   if (!image) return undefined;
   if (/^(data:|blob:)/i.test(image)) return image;
   if (/^https?:/i.test(image)) {
+    // les images de walid-academy.com sont chargées directement depuis ce domaine, en https
     try {
       const u = new URL(image);
-      // les images de walid-academy.com passent par le même domaine que le site (voir proxy)
-      if (u.hostname.endsWith('walid-academy.com')) return u.pathname + u.search;
+      if (u.hostname.endsWith('walid-academy.com')) { u.protocol = 'https:'; return u.href; }
     } catch { /* ignoré */ }
     return image;
   }
-  return '/' + image.replace(/^\//, '');
+  if (image.startsWith('//')) return 'https:' + image;
+  // chemin relatif (ex. "uploads/courses/images/x.png") → servi par le serveur de l'API
+  return BASE + '/' + image.replace(/^\//, '');
 };
 // Aplatit la réponse de GET /auth/profile : les valeurs de premier niveau gagnent, puis on complète
 // avec les objets imbriqués (data, user, teacher, profile…). Les tableaux (devices, matieres) sont conservés.
