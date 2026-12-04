@@ -23,7 +23,7 @@ const TAB_PAGES = [
 ];
 
 // Ajouter ici les prochaines pages (cours, packs, live…)
-const nav = [['/', 'الرئيسية', <HomeOutlined />], ['/courses', 'الدورات', <MenuBookOutlined />], ['/packs', 'الحزم', <Inventory2Outlined />],
+const nav = [['/', 'الرئيسية', <HomeOutlined />], ['/courses', 'الدورات', <MenuBookOutlined />], ['/packs', 'الباقات', <Inventory2Outlined />],
 ['/live', 'البث المباشر', <LiveTvOutlined />], ['/profile', 'الملف الشخصي', <PersonOutline />], ['/security', 'الأمان', <SecurityOutlined />]];
 export default function Layout() {
   const { logout, profile, saveProfile } = useApp(); const { mode, toggle } = useContext(ModeCtx); const { pathname } = useLocation(); const navigate = useNavigate();
