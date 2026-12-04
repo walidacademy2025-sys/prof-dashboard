@@ -85,18 +85,18 @@ function PackItemsDialog({ pack, onClose }) {
     let alive = true;
     fetchPackCourses(pack).then(l => {
       if (!alive) return;
-      if (l) setItems(l); else setErr(`الـ API لا يُرجع قائمة دورات الحزمة (العدد المسجّل: ${pack.coursesCount ?? '؟'}). يجب أن يُرجع الـ backend الحقل courses داخل /packs/me أو GET /packs/:id.`);
+      if (l) setItems(l); else setErr(`الـ API لا يُرجع قائمة دورات الباقة (العدد المسجّل: ${pack.coursesCount ?? '؟'}). يجب أن يُرجع الـ backend الحقل courses داخل /packs/me أو GET /packs/:id.`);
     });
     return () => { alive = false; };
   }, []); // eslint-disable-line
 
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="md">
-      <DialogTitle fontWeight={700}>محتوى الحزمة: {pack.title}</DialogTitle>
+      <DialogTitle fontWeight={700}>محتوى الباقة: {pack.title}</DialogTitle>
       <DialogContent sx={{ display: 'grid', gap: 1.5, pt: '8px !important' }}>
         {err && <Alert severity="info">{err}</Alert>}
         {!items && !err && <Skeleton variant="rounded" height={120} sx={{ borderRadius: '18px' }} />}
-        {items && !items.length && <Typography color="text.secondary">لا توجد دورات في هذه الحزمة.</Typography>}
+        {items && !items.length && <Typography color="text.secondary">لا توجد دورات في هذه الباقة.</Typography>}
         {items?.map(i => {
           const c = { ...(byId.get(String(i.id)) ?? {}), ...i };   // détails complets (image, prix, compteurs…)
           const img = mediaUrl(c.image);
@@ -171,7 +171,7 @@ function PackFormDialog({ pack, matieres, onClose, onSaved }) {
   const submit = async e => {
     e.preventDefault();
     if (!f.title.trim() || String(f.price).trim() === '' || !f.description.trim() || f.filer_id === '') return notify('أكمل جميع الحقول المطلوبة', 'error');
-    if (f.title.trim().length < 3) return notify('عنوان الحزمة يجب أن يكون 3 أحرف على الأقل', 'error');
+    if (f.title.trim().length < 3) return notify('عنوان الباقة يجب أن يكون 3 أحرف على الأقل', 'error');
     if (Number.isNaN(Number(f.price)) || Number(f.price) < 0) return notify('السعر غير صالح', 'error');
     if (!edit && !file) return notify('اختر صورة للحزمة', 'error');
     if (file && !/^image\//.test(file.type)) return notify('الملف المختار ليس صورة', 'error');
@@ -191,7 +191,7 @@ function PackFormDialog({ pack, matieres, onClose, onSaved }) {
     try {
       setBusy(true);
       await api.post(edit ? '/packs/update' : '/packs', fd);
-      notify(edit ? 'تم تحديث الحزمة' : 'تم إنشاء الحزمة');
+      notify(edit ? 'تم تحديث الباقة' : 'تم إنشاء الباقة');
       onSaved();
     } catch (err) {
       console.error(`Packs ${edit ? 'update' : 'create'} error:`, err.response?.status, err.response?.data);
@@ -201,7 +201,7 @@ function PackFormDialog({ pack, matieres, onClose, onSaved }) {
 
   return (
     <Dialog open onClose={() => { if (!busy) onClose(); }} fullWidth maxWidth="sm" PaperProps={{ component: 'form', onSubmit: submit }}>
-      <DialogTitle fontWeight={700}>{edit ? 'تعديل الحزمة' : 'إنشاء حزمة'}</DialogTitle>
+      <DialogTitle fontWeight={700}>{edit ? 'تعديل الباقة' : 'إنشاء حزمة'}</DialogTitle>
       <DialogContent sx={{ display: 'grid', gap: 2, pt: '8px !important' }}>
         {!filieres.length && <Alert severity="warning">لا توجد مواد مصرّح لك بتدريسها، لا يمكن إنشاء حزمة.</Alert>}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
@@ -214,7 +214,7 @@ function PackFormDialog({ pack, matieres, onClose, onSaved }) {
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>{edit ? 'اتركها فارغة للإبقاء على الصورة الحالية' : 'الصورة مطلوبة'}</Typography>
           </Box>
         </Box>
-        <Fld label="عنوان الحزمة * (3 أحرف على الأقل)" value={f.title} onChange={set('title')} />
+        <Fld label="عنوان الباقة * (3 أحرف على الأقل)" value={f.title} onChange={set('title')} />
         <Fld label="الشعبة *" select value={f.filer_id} onChange={e => { set('filer_id')(e); setSel({}); }}>
           {filieres.map(x => <MenuItem key={x.id} value={x.id}>{x.name}</MenuItem>)}
         </Fld>
@@ -222,7 +222,7 @@ function PackFormDialog({ pack, matieres, onClose, onSaved }) {
         <Fld label="الوصف *" multiline minRows={3} value={f.description} onChange={set('description')} />
 
         <Box>
-          <Typography variant="body2" fontWeight={600} color="text.secondary" mb={1}>دورات الحزمة * (مع نسبة التخفيض لكل دورة، من 0 إلى 100)</Typography>
+          <Typography variant="body2" fontWeight={600} color="text.secondary" mb={1}>دورات الباقة * (مع نسبة التخفيض لكل دورة، من 0 إلى 100)</Typography>
           <Box sx={{ border: 1, borderColor: 'divider', borderRadius: '16px', p: 1, display: 'grid', gap: 0.5, maxHeight: 280, overflow: 'auto' }}>
             {(coursesLoading || loadingItems) && <Skeleton variant="rounded" height={48} />}
             {!coursesLoading && !pickable.length && <Typography color="text.secondary" sx={{ p: 1.5 }}>لا توجد دورات لك في هذه الشعبة. أنشئ دورة أولًا.</Typography>}
@@ -240,7 +240,7 @@ function PackFormDialog({ pack, matieres, onClose, onSaved }) {
       </DialogContent>
       <DialogActions sx={{ p: 3, pt: 1, gap: 1 }}>
         <Button variant="outlined" color="inherit" disabled={busy} onClick={onClose}>إلغاء</Button>
-        <Button type="submit" variant="contained" disabled={busy || !filieres.length}>{busy ? '...' : edit ? 'حفظ التعديلات' : 'إنشاء الحزمة'}</Button>
+        <Button type="submit" variant="contained" disabled={busy || !filieres.length}>{busy ? '...' : edit ? 'حفظ التعديلات' : 'إنشاء الباقة'}</Button>
       </DialogActions>
     </Dialog>
   );
@@ -300,7 +300,7 @@ export default function Packs() {
 
   const doDelete = async () => {
     const p = del; setDel(null);
-    try { await api.delete(`/packs/${p.id}`); notify('تم حذف الحزمة'); load(); }
+    try { await api.delete(`/packs/${p.id}`); notify('تم حذف الباقة'); load(); }
     catch (e) { notify(errMsg(e), 'error'); }   // ex. : le pack a déjà des achats
   };
 
@@ -329,7 +329,7 @@ export default function Packs() {
       </Box>
       {form && <PackFormDialog pack={form.pack} matieres={matieres} onClose={() => setForm(null)} onSaved={() => { setForm(null); load(); }} />}
       {view && <PackItemsDialog pack={view} onClose={() => setView(null)} />}
-      {del && <Confirm text={`حذف الحزمة «${del.title}» ؟`} onYes={doDelete} onClose={() => setDel(null)} />}
+      {del && <Confirm text={`حذف الباقة «${del.title}» ؟`} onYes={doDelete} onClose={() => setDel(null)} />}
     </Box>
   );
 }
