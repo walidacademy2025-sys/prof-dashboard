@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import {
   Box, Typography, Button, Paper, Chip, Skeleton, Alert, IconButton,
   Dialog, DialogTitle, DialogContent, DialogActions, TextField, MenuItem,
-  Tabs, Tab, ToggleButtonGroup, ToggleButton,
+  Tabs, Tab, ToggleButtonGroup, ToggleButton, Accordion, AccordionSummary, AccordionDetails,
 } from '@mui/material';
+import { alpha, useTheme } from '@mui/material/styles';
 import {
   ArrowForward, EditOutlined, DeleteOutline, Add, CloudUpload,
-  OpenInNew, PhotoCamera, WarningAmber, InsertLink, AttachFile,
+  OpenInNew, PhotoCamera, WarningAmber, InsertLink, AttachFile, ExpandMore, ContentCopy,
 } from '@mui/icons-material';
 import { api, unwrap, errMsg, mediaUrl } from '../api';
 import { useApp } from '../ctx';
@@ -214,17 +215,335 @@ function SourcesSection({ courseId, sources, onChange, embedded, type }) {
 }
 
 // ============================================================================
-// QCM
+// QCM : règles, exemples, prompt, validation
 // ============================================================================
-function QcmJsonDialog({ courseId, initial, mode, onClose, onSaved }) {
+const MAX_QUESTIONS_PER_BATCH = 20; // الحد الأقصى للأسئلة الجديدة/المعدّلة في كل عملية (مجموع كل الـ QCM)
+const MIN_QUESTIONS_PER_QCM = 5;    // الحد الأدنى للأسئلة في كل QCM
+const RESPONSES_PER_QUESTION = 4;   // عدد الإجابات بالضبط في كل سؤال
+const NO_QCMS = [];
+
+const isTrue = v => v === true || v === 1 || v === '1' || String(v).toLowerCase() === 'true';
+const norm = s => String(s ?? '').trim();
+const respsOf = qu => qu?.reponses || qu?.responses || [];
+
+// ---- أمثلة (كل سؤال = 4 إجابات + تبرير، وكل QCM = 5 أسئلة على الأقل) ----
+const SAMPLE_QS = [
+  ['ما ناتج 9 × 6 ؟', [
+    ['54', 'لأن 9 × 6 = 54'],
+    ['45', 'هذا ناتج 9 × 5 وليس 9 × 6'],
+    ['63', 'هذا ناتج 9 × 7 وليس 9 × 6'],
+    ['48', 'هذا ناتج 8 × 6 وليس 9 × 6'],
+  ], 0],
+  ['أي الأعداد التالية عدد أولي؟', [
+    ['9', 'العدد 9 يقبل القسمة على 3'],
+    ['11', 'العدد 11 لا يقبل القسمة إلا على 1 وعلى نفسه'],
+    ['15', 'العدد 15 يقبل القسمة على 3 و 5'],
+    ['21', 'العدد 21 يقبل القسمة على 3 و 7'],
+  ], 1],
+  ['ما قيمة 2 أس 3 ؟', [
+    ['6', 'هذا ناتج 2 × 3 وليس 2 أس 3'],
+    ['8', 'لأن 2 × 2 × 2 = 8'],
+    ['9', 'هذا ناتج 3 أس 2 وليس 2 أس 3'],
+    ['5', 'هذا ناتج 2 + 3 وليس 2 أس 3'],
+  ], 1],
+  ['ما مشتقة الدالة f(x) = x² ؟', [
+    ['2x', 'لأن مشتقة x أس n هي n × x أس (n-1)'],
+    ['x', 'هذه ليست المشتقة، إذ يجب ضرب x في الأس 2'],
+    ['x²', 'هذه الدالة نفسها وليست مشتقتها'],
+    ['2', 'هذه مشتقة الدالة 2x وليست x²'],
+  ], 0],
+  ['ما قيمة العدد e أس 0 ؟', [
+    ['0', 'أي عدد غير معدوم مرفوع للأس 0 يساوي 1 وليس 0'],
+    ['1', 'لأن أي عدد غير معدوم مرفوع للأس 0 يساوي 1'],
+    ['e', 'هذه قيمة e أس 1 وليس e أس 0'],
+    ['∞', 'القيمة منتهية وتساوي 1'],
+  ], 1],
+];
+
+const sampleCreateQuestion = ([title, answers, correctIdx]) => ({
+  action: 'create',
+  title,
+  mutilple: false,
+  require_image: false,
+  image: '',
+  responses: answers.map(([t, j], i) => ({
+    action: 'create', title: t, correct: i === correctIdx, justification: j,
+  })),
+});
+
+const exampleCreate = courseId => ({
+  course_id: Number(courseId),
+  qcms: [
+    { action: 'create', title: 'أسئلة متنوعة', questions: SAMPLE_QS.map(sampleCreateQuestion) },
+  ],
+});
+
+// مثال التعديل : يظهر فقط ما تم تعديله أو إنشاؤه أو حذفه (لا يوجد skip)
+const exampleUpdate = courseId => ({
+  course_id: Number(courseId),
+  qcms: [
+    {
+      action: 'update',
+      id: 1,
+      title: 'أسئلة متنوعة (عنوان معدّل)',
+      questions: [
+        {
+          // سؤال موجود وتم تعديله : نكتب إجاباته الأربع مع id
+          action: 'update',
+          id: 1,
+          title: 'ما ناتج 9 × 6 ؟',
+          mutilple: false,
+          require_image: false,
+          image: '',
+          responses: [
+            { action: 'update', id: 1, title: '54', correct: true, justification: 'لأن 9 × 6 = 54' },
+            { action: 'update', id: 2, title: '45', correct: false, justification: 'هذا ناتج 9 × 5 وليس 9 × 6' },
+            { action: 'update', id: 3, title: '63', correct: false, justification: 'هذا ناتج 9 × 7 وليس 9 × 6' },
+            { action: 'update', id: 4, title: '48', correct: false, justification: 'هذا ناتج 8 × 6 وليس 9 × 6' },
+          ],
+        },
+        // سؤال جديد داخل QCM موجودة (بدون id)
+        sampleCreateQuestion(SAMPLE_QS[1]),
+        // سؤال موجود تم حذفه
+        { action: 'delete', id: 5 },
+      ],
+    },
+    // QCM جديدة بالكامل (5 أسئلة على الأقل)
+    { action: 'create', title: 'QCM جديدة', questions: SAMPLE_QS.map(sampleCreateQuestion) },
+    // QCM موجودة تم حذفها
+    { action: 'delete', id: 2 },
+  ],
+});
+
+// ---- البرومبت (بالعربية) ----
+function buildPrompt(mode, courseId, currentJson) {
+  const isUpdate = mode === 'update';
+  const example = JSON.stringify(isUpdate ? exampleUpdate(courseId) : exampleCreate(courseId), null, 2);
+
+  const lines = [
+    'أنت مساعد متخصص في كتابة أسئلة QCM (اختيار من متعدد) لأساتذة المنصة التعليمية.',
+    isUpdate
+      ? 'مهمتك: تعديل QCM موجودة (تعديل أسئلتها أو إضافة أسئلة جديدة أو حذف أسئلة) حسب طلب الأستاذ، ثم إرجاع النتيجة بصيغة JSON صالحة تُلصق مباشرة في لوحة الأستاذ.'
+      : 'مهمتك: إنشاء QCM جديدة حسب طلب الأستاذ، ثم إرجاع النتيجة بصيغة JSON صالحة تُلصق مباشرة في لوحة الأستاذ.',
+    '',
+    '══════ القواعد الإلزامية ══════',
+    '1) اللغة: أجب دائمًا باللغة العربية، واشرح للأستاذ بالعربية وبشكل مختصر ما قمت به قبل كتلة الـ JSON. أما مفاتيح الـ JSON (مثل title و correct و justification) فتبقى بالإنجليزية كما في المثال.',
+    '2) عدد الإجابات: كل سؤال يجب أن يحتوي على 4 إجابات بالضبط (responses)، لا أكثر ولا أقل، وغير مسموح بأي عدد آخر. إذا طلب الأستاذ عددًا مختلفًا من الإجابات فاعتذر بلطف، وأخبره أن النظام يعتمد 4 إجابات لكل سؤال، وأنشئ 4 إجابات. ولا تطلب من الأستاذ أبدًا أن يزيد عدد الإجابات أو ينقصه.',
+    `3) عدد الأسئلة في كل QCM: كل QCM يجب أن تحتوي على ${MIN_QUESTIONS_PER_QCM} أسئلة على الأقل.`,
+    `4) الحد الأقصى: لا تُنشئ ولا تعدّل أكثر من ${MAX_QUESTIONS_PER_BATCH} سؤالًا في المرة الواحدة، ويُحسب هذا العدد على مجموع كل الـ QCM معًا (مثال: 10 أسئلة في QCM الأولى + 10 في الثانية = 20، وهو الحد الأقصى). إذا كان المطلوب أكثر من ${MAX_QUESTIONS_PER_BATCH} سؤالًا فقسّمه إلى أجزاء: أنشئ الجزء الأول فقط (حتى ${MAX_QUESTIONS_PER_BATCH} سؤالًا)، ثم أخبر الأستاذ بالعربية أن يضيفه أولًا في لوحة التحكم، وبعد ذلك يطلب منك توليد الجزء التالي.`,
+    '5) التبرير (justification): لكل إجابة، سواء كانت صحيحة أو خاطئة، اكتب تبريرًا قصيرًا وواضحًا بالعربية يشرح سبب كونها صحيحة أو خاطئة.',
+    '6) الإجابات الصحيحة: إذا كان mutilple = false فيجب أن تكون إجابة واحدة فقط صحيحة (correct: true)، وإذا كان mutilple = true فتكون إجابتان صحيحتان أو أكثر.',
+    '7) الصور: اترك الحقل image فارغًا "" دائمًا ولا تخترع روابط. إذا كان السؤال يحتاج إلى صورة فاجعل require_image = true وسيرفعها الأستاذ لاحقًا.',
+    '8) لا تضف أي مفاتيح غير موجودة في المثال، ولا تضع تعليقات داخل الـ JSON، وأرجع JSON واحدًا فقط داخل كتلة كود واحدة.',
+    `9) course_id يجب أن يكون ${Number(courseId)}.`,
+  ];
+
+  if (isUpdate) {
+    lines.push(
+      '',
+      '══════ قواعد التعديل ══════',
+      '- أرجع في الـ JSON فقط العناصر التي تم إنشاؤها أو تعديلها أو حذفها. أي QCM أو سؤال لم يتغير يجب ألا يظهر في الـ JSON إطلاقًا، ولا تستخدم action: "skip" أبدًا.',
+      '- استخدم action: "update" مع نفس id الموجود في الـ JSON الحالي للعنصر المعدَّل، و action: "create" (بدون id) للعنصر الجديد، و action: "delete" مع id فقط للعنصر المحذوف.',
+      '- السؤال المعدَّل يجب أن يحتوي على مصفوفة responses تضم إجاباته الأربع (action: "update" مع id كل إجابة). ولا يجوز أن ينتهي أي سؤال بعدد إجابات غير 4 (مثلًا: لاستبدال إجابة احذفها بـ action: "delete" وأضف إجابة جديدة بـ action: "create").',
+      `- بعد التعديل يجب ألا ينقص عدد أسئلة أي QCM عن ${MIN_QUESTIONS_PER_QCM}.`,
+    );
+  } else {
+    lines.push(
+      '',
+      '══════ قواعد الإنشاء ══════',
+      '- كل العناصر هنا جديدة، لذلك استخدم action: "create" في كل QCM وكل سؤال وكل إجابة، وبدون id.',
+    );
+  }
+
+  lines.push(
+    '',
+    '══════ مثال على الصيغة المطلوبة ══════',
+    '```json',
+    example,
+    '```',
+  );
+
+  if (isUpdate) {
+    lines.push(
+      '',
+      '══════ الـ JSON الحالي للـ QCM في هذه الدورة (استخدم الـ id الموجودة فيه) ══════',
+      '```json',
+      currentJson || JSON.stringify({ course_id: Number(courseId), qcms: [] }, null, 2),
+      '```',
+    );
+  }
+
+  lines.push(
+    '',
+    '══════ طلب الأستاذ ══════',
+    '(اكتب هنا ما تريد: الموضوع، المستوى، عدد الأسئلة...)',
+  );
+
+  return lines.join('\n');
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+// ---- التحقق من الـ JSON ----
+// هل تغيّر السؤال فعلًا مقارنة بالموجود؟ (حتى لا نحسب الأسئلة غير المعدّلة ضمن حد الـ 20)
+function questionChanged(op, ex) {
+  if (op.title !== undefined && norm(op.title) !== norm(ex.title)) return true;
+  if (op.mutilple !== undefined && isTrue(op.mutilple) !== isTrue(ex.mutilple)) return true;
+  if (op.require_image !== undefined && isTrue(op.require_image) !== isTrue(ex.require_image)) return true;
+  if (op.image !== undefined && norm(op.image) !== norm(ex.image)) return true;
+  const exResp = new Map(respsOf(ex).map(r => [r.id, r]));
+  return (op.responses || []).some(r => {
+    if (r.action === 'create' || r.action === 'delete') return true;
+    if (r.action === 'update') {
+      const old = exResp.get(r.id);
+      if (!old) return true;
+      return (r.title !== undefined && norm(r.title) !== norm(old.title))
+        || (r.correct !== undefined && isTrue(r.correct) !== isTrue(old.correct))
+        || (r.justification !== undefined && norm(r.justification) !== norm(old.justification));
+    }
+    return false;
+  });
+}
+
+function validateQcmJson(body, mode, existing) {
+  const errors = [];
+  let generated = 0;
+  const list = body?.qcms;
+  if (!Array.isArray(list)) return { errors: ['يجب أن يحتوي الـ JSON على مصفوفة qcms'], generated: 0 };
+
+  const exQcms = new Map((existing || []).map(q => [q.id, q]));
+
+  const checkNewResponses = (resps, label) => {
+    const count = (resps || []).filter(r => r?.action !== 'delete').length;
+    if (count !== RESPONSES_PER_QUESTION) {
+      errors.push(`${label}: عدد الإجابات ${count} ويجب أن يكون ${RESPONSES_PER_QUESTION} بالضبط`);
+    }
+  };
+
+  list.forEach((qcm, i) => {
+    const action = mode === 'create' ? 'create' : qcm?.action;
+    const qcmLabel = `QCM رقم ${i + 1}${qcm?.title ? ` «${qcm.title}»` : ''}`;
+    const questions = Array.isArray(qcm?.questions) ? qcm.questions : [];
+
+    if (action === 'delete' || action === 'skip') return;
+
+    // QCM جديدة بالكامل
+    if (action === 'create') {
+      generated += questions.length;
+      if (questions.length < MIN_QUESTIONS_PER_QCM) {
+        errors.push(`${qcmLabel}: عدد الأسئلة ${questions.length} والحد الأدنى ${MIN_QUESTIONS_PER_QCM}`);
+      }
+      questions.forEach((qu, j) => checkNewResponses(qu?.responses, `${qcmLabel} - السؤال ${j + 1}`));
+      return;
+    }
+
+    // QCM موجودة
+    if (action === 'update') {
+      const ex = exQcms.get(qcm.id);
+      if (!ex) {
+        errors.push(`${qcmLabel}: المعرّف (id) ${qcm.id} غير موجود في هذه الدورة`);
+        return;
+      }
+      const exQs = new Map((ex.questions || []).map(q => [q.id, q]));
+      let creates = 0;
+      let deletes = 0;
+
+      questions.forEach((qu, j) => {
+        const label = `${qcmLabel} - السؤال ${j + 1}`;
+        if (qu?.action === 'create') {
+          creates += 1;
+          generated += 1;
+          checkNewResponses(qu.responses, label);
+        } else if (qu?.action === 'delete') {
+          if (exQs.has(qu.id)) deletes += 1;
+          else errors.push(`${label}: معرّف السؤال ${qu.id} غير موجود`);
+        } else if (qu?.action === 'update') {
+          const exq = exQs.get(qu.id);
+          if (!exq) {
+            errors.push(`${label}: معرّف السؤال ${qu.id} غير موجود`);
+            return;
+          }
+          if (questionChanged(qu, exq)) generated += 1;
+
+          const exR = new Map(respsOf(exq).map(r => [r.id, r]));
+          let rCreates = 0;
+          let rDeletes = 0;
+          (qu.responses || []).forEach(r => {
+            if (r?.action === 'create') rCreates += 1;
+            else if (r?.action === 'delete') {
+              if (exR.has(r.id)) rDeletes += 1;
+              else errors.push(`${label}: معرّف الإجابة ${r.id} غير موجود`);
+            } else if (r?.action === 'update' && !exR.has(r.id)) {
+              errors.push(`${label}: معرّف الإجابة ${r.id} غير موجود`);
+            }
+          });
+          const finalCount = exR.size - rDeletes + rCreates;
+          if (finalCount !== RESPONSES_PER_QUESTION) {
+            errors.push(`${label}: عدد الإجابات بعد التعديل ${finalCount} ويجب أن يكون ${RESPONSES_PER_QUESTION} بالضبط`);
+          }
+        }
+      });
+
+      // نتحقق من الحد الأدنى فقط إذا تغيّر عدد الأسئلة (حتى لا نمنع تعديل عنوان QCM قديمة)
+      if (creates + deletes > 0) {
+        const finalQ = exQs.size - deletes + creates;
+        if (finalQ < MIN_QUESTIONS_PER_QCM) {
+          errors.push(`${qcmLabel}: عدد الأسئلة بعد التعديل ${finalQ} والحد الأدنى ${MIN_QUESTIONS_PER_QCM}`);
+        }
+      }
+      return;
+    }
+
+    errors.push(`${qcmLabel}: قيمة action غير صالحة`);
+  });
+
+  if (generated > MAX_QUESTIONS_PER_BATCH) {
+    errors.push(`عدد الأسئلة الجديدة أو المعدّلة ${generated} ويتجاوز الحد الأقصى ${MAX_QUESTIONS_PER_BATCH} في العملية الواحدة (مجموع كل الـ QCM). قسّمها على عدة مرات.`);
+  }
+
+  return { errors, generated };
+}
+
+// ============================================================================
+// QCM : dialog
+// ============================================================================
+function QcmJsonDialog({ courseId, initial, mode, existing = NO_QCMS, onClose, onSaved }) {
   const { notify } = useApp();
   const [text, setText] = useState(initial ?? JSON.stringify({ course_id: courseId, qcms: [] }, null, 2));
   const [busy, setBusy] = useState(false);
+
+  const check = useMemo(() => {
+    let body;
+    try { body = JSON.parse(text); } catch { return { invalid: true, errors: [], generated: 0 }; }
+    return { invalid: false, ...validateQcmJson(body, mode, existing) };
+  }, [text, mode, existing]);
 
   const submit = async e => {
     e.preventDefault();
     let body;
     try { body = JSON.parse(text); } catch { return notify('JSON غير صالح', 'error'); }
+    if (check.errors.length) return notify(check.errors[0], 'error');
+    if (!Array.isArray(body?.qcms) || body.qcms.length === 0) return notify('أضف QCM واحدة على الأقل', 'error');
+
     body.course_id = Number(courseId);
     try {
       setBusy(true);
@@ -235,101 +554,52 @@ function QcmJsonDialog({ courseId, initial, mode, onClose, onSaved }) {
     } catch (err) { notify(errMsg(err), 'error'); } finally { setBusy(false); }
   };
 
-  // 🎯 Exemple JSON pour aider le professeur.
-  // - mode "create" : un exemple simple, tout en action "create".
-  // - mode "update" : un exemple complet qui montre les 4 actions possibles
-  //   (create / update / delete / skip) aux 3 niveaux : QCM, question, réponse.
   const loadExample = () => {
-    if (mode === 'create') {
-      const example = {
-        course_id: Number(courseId),
-        qcms: [
-          {
-            action: 'create',
-            title: 'Cell biology',
-            questions: [
-              {
-                action: 'create',
-                title: 'Which structure contains genetic material?',
-                mutilple: false,
-                require_image: false,
-                image: '',
-                responses: [
-                  { action: 'create', title: 'Nucleus', correct: true },
-                  { action: 'create', title: 'Ribosome', correct: false },
-                ],
-              },
-            ],
-          },
-        ],
-      };
-      setText(JSON.stringify(example, null, 2));
-      return;
-    }
-
-    // mode === 'update' : exemple avec les 4 actions ensemble
-    // - action "update" : on modifie un élément existant (il faut son id).
-    // - action "create"  : on ajoute un nouvel élément à l'intérieur d'un QCM existant (pas d'id).
-    // - action "delete"  : on supprime un élément existant (il faut son id, le reste des champs est inutile).
-    // - action "skip"    : on laisse l'élément tel quel, sans le modifier (il faut son id).
-    const example = {
-      course_id: Number(courseId),
-      qcms: [
-        {
-          action: 'update',
-          id: 1,
-          title: 'Cell biology (titre mis à jour)',
-          questions: [
-            {
-              // on met à jour cette question et on gère ses réponses une par une
-              action: 'update',
-              id: 1,
-              title: 'Which structure contains genetic material?',
-              mutilple: false,
-              require_image: false,
-              image: '',
-              responses: [
-                { action: 'update', id: 1, title: 'Nucleus', correct: true },   // modifiée
-                { action: 'delete', id: 2 },                                    // supprimée
-                { action: 'create', title: 'Mitochondria', correct: false },    // ajoutée
-              ],
-            },
-            {
-              // nouvelle question ajoutée à ce QCM existant
-              action: 'create',
-              title: 'New question added',
-              mutilple: false,
-              require_image: false,
-              image: '',
-              responses: [
-                { action: 'create', title: 'Answer A', correct: true },
-                { action: 'create', title: 'Answer B', correct: false },
-              ],
-            },
-            { action: 'delete', id: 5 }, // question existante supprimée
-            { action: 'skip', id: 7 },   // question existante laissée sans changement
-          ],
-        },
-        { action: 'delete', id: 2 }, // QCM entier supprimé
-        { action: 'skip', id: 3 },   // QCM entier laissé sans changement
-      ],
-    };
-    setText(JSON.stringify(example, null, 2));
+    setText(JSON.stringify(mode === 'create' ? exampleCreate(courseId) : exampleUpdate(courseId), null, 2));
   };
+
+  const copyPrompt = async () => {
+    const ok = await copyText(buildPrompt(mode, courseId, initial));
+    if (ok) notify('تم نسخ البرومبت، الصقه في أداة الذكاء الاصطناعي');
+    else notify('تعذّر النسخ', 'error');
+  };
+
+  const shownErrors = check.errors.slice(0, 6);
+  const hiddenErrors = check.errors.length - shownErrors.length;
 
   return (
     <Dialog open onClose={() => !busy && onClose()} fullWidth maxWidth="md" PaperProps={{ component: 'form', onSubmit: submit }}>
       <DialogTitle fontWeight={700}>{mode === 'create' ? 'إضافة QCM (JSON)' : 'تعديل QCM (JSON)'}</DialogTitle>
       <DialogContent sx={{ display: 'grid', gap: 2, pt: '8px !important' }}>
-        <Alert severity="info" action={
-          <Button color="inherit" size="small" onClick={loadExample}>
-            تحميل مثال
-          </Button>
-        }>
+        <Alert severity="info">
           {mode === 'create'
-            ? 'الصق هيكل JSON لإضافة QCM جديد. يمكنك استخدام الزر لرؤية مثال.'
-            : 'استخدم action: update / create / delete / skip على كل QCM / سؤال / إجابة. أو استخدم الزر لرؤية مثال.'}
+            ? 'الصق هيكل JSON لإضافة QCM جديدة.'
+            : 'استخدم action: update / create / delete على كل QCM / سؤال / إجابة، ولا تضع في الـ JSON إلا ما تغيّر.'}
+          {' '}الشروط: حد أقصى {MAX_QUESTIONS_PER_BATCH} سؤالًا في العملية الواحدة (مجموع كل الـ QCM)،
+          وكل QCM لا تقل عن {MIN_QUESTIONS_PER_QCM} أسئلة، وكل سؤال له {RESPONSES_PER_QUESTION} إجابات بالضبط.
         </Alert>
+
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Button size="small" variant="outlined" onClick={loadExample}>تحميل مثال</Button>
+          <Button size="small" variant="outlined" startIcon={<ContentCopy />} onClick={copyPrompt}>نسخ البرومبت</Button>
+          <Chip
+            size="small"
+            color={check.generated > MAX_QUESTIONS_PER_BATCH ? 'error' : 'default'}
+            label={`الأسئلة الجديدة/المعدّلة: ${check.generated} / ${MAX_QUESTIONS_PER_BATCH}`}
+            sx={{ marginInlineStart: 'auto' }}
+          />
+        </Box>
+
+        {check.invalid && <Alert severity="warning">JSON غير صالح، تحقق من الأقواس والفواصل.</Alert>}
+        {!check.invalid && check.errors.length > 0 && (
+          <Alert severity="error">
+            <Box component="ul" sx={{ m: 0, paddingInlineStart: '20px' }}>
+              {shownErrors.map((er, i) => <li key={i}>{er}</li>)}
+              {hiddenErrors > 0 && <li>و {hiddenErrors} أخطاء أخرى...</li>}
+            </Box>
+          </Alert>
+        )}
+
         <TextField
           multiline minRows={14} value={text} onChange={e => setText(e.target.value)}
           dir="ltr"
@@ -339,11 +609,12 @@ function QcmJsonDialog({ courseId, initial, mode, onClose, onSaved }) {
       </DialogContent>
       <DialogActions sx={{ p: 3, pt: 1, gap: 1 }}>
         <Button variant="outlined" color="inherit" disabled={busy} onClick={onClose}>إلغاء</Button>
-        <Button type="submit" variant="contained" disabled={busy}>{busy ? '...' : 'حفظ'}</Button>
+        <Button type="submit" variant="contained" disabled={busy || check.invalid || check.errors.length > 0}>{busy ? '...' : 'حفظ'}</Button>
       </DialogActions>
     </Dialog>
   );
 }
+
 function QuestionImageButton({ question, onUploaded }) {
   const { notify } = useApp();
   const [busy, setBusy] = useState(false);
@@ -355,16 +626,55 @@ function QuestionImageButton({ question, onUploaded }) {
     try { setBusy(true); await api.post('/courses/question/image', fd); notify('تم رفع الصورة'); onUploaded(); }
     catch (e) { notify(errMsg(e), 'error'); } finally { setBusy(false); }
   };
+  const remove = async () => {
+    try { setBusy(true); await api.delete(`/courses/question/${question.id}/image`); notify('تم حذف الصورة'); onUploaded(); }
+    catch (e) { notify(errMsg(e), 'error'); } finally { setBusy(false); }
+  };
   return (
-    <Button component="label" size="small" startIcon={<PhotoCamera />} disabled={busy} sx={{ flex: 'none' }}>
-      {question.image ? 'تغيير الصورة' : 'إضافة صورة'}
-      <input hidden type="file" accept="image/*" onChange={e => upload(e.target.files?.[0])} />
-    </Button>
+    <Box
+      sx={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: 2,
+        px: 2,
+      }}
+    >
+      {question.image && (
+        <Button
+          size="small"
+          color="error"
+          startIcon={<DeleteOutline />}
+          onClick={remove}
+          disabled={busy}
+          sx={{ whiteSpace: 'nowrap' }}
+        >
+          حذف الصورة
+        </Button>
+      )}
+
+      <Button
+        component="label"
+        size="small"
+        startIcon={<PhotoCamera />}
+        disabled={busy}
+        sx={{ whiteSpace: 'nowrap' }}
+      >
+        {question.image ? 'تغيير الصورة' : 'إضافة صورة'}
+        <input
+          hidden
+          type="file"
+          accept="image/*"
+          onChange={e => upload(e.target.files?.[0])}
+        />
+      </Button>
+    </Box>
   );
 }
 
 function QcmSection({ courseId, qcms, onChange, embedded }) {
   const { notify } = useApp();
+  const theme = useTheme();
   const [form, setForm] = useState(null);
   const [delQcm, setDelQcm] = useState(null);
   const [delQuestion, setDelQuestion] = useState(null);
@@ -393,8 +703,8 @@ function QcmSection({ courseId, qcms, onChange, embedded }) {
       questions: (q.questions || []).map(qu => ({
         action: 'update', id: qu.id, title: qu.title, mutilple: qu.mutilple,
         require_image: qu.require_image, image: qu.image || '',
-        responses: (qu.reponses || qu.responses || []).map(r => ({
-          action: 'update', id: r.id, title: r.title, correct: r.correct,
+        responses: respsOf(qu).map(r => ({
+          action: 'update', id: r.id, title: r.title, correct: r.correct, justification: r.justification ?? '',
         })),
       })),
     })),
@@ -406,10 +716,11 @@ function QcmSection({ courseId, qcms, onChange, embedded }) {
     : { p: { xs: 2.5, sm: 3 }, borderRadius: '28px', boxShadow: 'none', display: 'grid', gap: 2 };
 
   return (
-    <Wrapper sx={wrapperSx}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+    <Wrapper dir="rtl" sx={{ ...wrapperSx, textAlign: 'start' }}>
+      {/* flex-end في الصفحة العربية (rtl) = الأزرار على اليسار */}
+      <Box sx={{ display: 'flex', justifyContent: embedded ? 'flex-end' : 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
         {!embedded && <Typography variant="h6" fontWeight={800}>QCM</Typography>}
-        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', ml: embedded ? 'auto' : 0 }}>
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
           <Button startIcon={<Add />} variant="contained" onClick={() => setForm({ mode: 'create' })}>إضافة QCM</Button>
           {!!qcms?.length && (
             <Button startIcon={<EditOutlined />} variant="outlined" onClick={() => setForm({ mode: 'update', initial: buildUpdateJson() })}>
@@ -421,53 +732,86 @@ function QcmSection({ courseId, qcms, onChange, embedded }) {
       {!qcms?.length && <Typography color="text.secondary">لا توجد QCM بعد.</Typography>}
 
       {qcms?.map(q => (
-        <Box key={q.id} sx={{ border: 1, borderColor: 'divider', borderRadius: '20px', p: 2, display: 'grid', gap: 1.5 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <Typography fontWeight={800} sx={{ flex: 1 }}>{q.title}</Typography>
-            <IconButton size="small" color="error" onClick={() => setDelQcm(q)} aria-label="حذف QCM"><DeleteOutline fontSize="small" /></IconButton>
-          </Box>
-
-          {q.questions?.map(qu => (
-            <Box key={qu.id} sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'action.hover', display: 'grid', gap: 1 }}>
-              <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
-                {qu.image && (
-                  <Box component="img" src={mediaUrl(qu.image)} alt=""
-                    sx={{ width: 56, height: 56, objectFit: 'cover', borderRadius: '10px', border: 1, borderColor: 'divider', flex: 'none' }} />
-                )}
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Typography fontWeight={700}>{qu.title}</Typography>
-                  <Box sx={{ display: 'flex', gap: 0.5, mt: 0.5, flexWrap: 'wrap' }}>
-                    {qu.mutilple && <Chip size="small" label="اختيار متعدد" />}
-                    {qu.image && <Chip size="small" color="success" label="صورة مرفقة" />}
-                  </Box>
-                  {qu.require_image && !qu.image && (
-                    <Typography variant="caption" color="error" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5 }}>
-                      <WarningAmber fontSize="inherit" /> يجب إضافة صورة لهذا السؤال
-                    </Typography>)}
-                </Box>
-                <QuestionImageButton question={qu} onUploaded={onChange} />
-                <IconButton size="small" color="error" onClick={() => setDelQuestion(qu)} aria-label="حذف السؤال">
-                  <DeleteOutline fontSize="small" />
-                </IconButton>
-              </Box>
-
-              {(qu.reponses || qu.responses || []).map(r => (
-                <Box key={r.id} sx={{ display: 'flex', alignItems: 'center', gap: 1, pl: 2 }}>
-                  <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: r.correct ? 'success.main' : 'text.disabled', flex: 'none' }} />
-                  <Typography sx={{ flex: 1, color: r.correct ? 'success.dark' : 'text.secondary' }}>{r.title}</Typography>
-                  <IconButton size="small" color="error" onClick={() => setDelResponse(r)} aria-label="حذف الإجابة">
-                    <DeleteOutline sx={{ fontSize: 14 }} />
-                  </IconButton>
-                </Box>
-              ))}
+        <Accordion
+          key={q.id}
+          disableGutters
+          elevation={0}
+          sx={{ border: 1, borderColor: 'divider', borderRadius: '20px !important', overflow: 'hidden', '&:before': { display: 'none' } }}
+        >
+          <AccordionSummary expandIcon={<ExpandMore />} sx={{ px: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
+              <Typography fontWeight={800} sx={{ flex: 1, textAlign: 'start' }}>{q.title}</Typography>
+              <Chip size="small" label={`${q.questions?.length ?? 0} أسئلة`} />
+              <IconButton
+                size="small" color="error" aria-label="حذف QCM"
+                onClick={e => { e.stopPropagation(); setDelQcm(q); }}
+                onFocus={e => e.stopPropagation()}
+              >
+                <DeleteOutline fontSize="small" />
+              </IconButton>
             </Box>
-          ))}
-        </Box>
+          </AccordionSummary>
+
+          <AccordionDetails sx={{ pt: 0, display: 'grid', gap: 1.5 }}>
+            {q.questions?.map(qu => (
+              <Box key={qu.id} sx={{ p: 1.5, borderRadius: '14px', bgcolor: 'action.hover', display: 'grid', gap: 1 }}>
+                {/* question header: [image] [title + chips] [actions] */}
+                <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5, flexWrap: 'wrap' }}>
+                  {qu.image && (
+                    <Box component="img" src={mediaUrl(qu.image)} alt=""
+                      sx={{ width: 56, height: 56, objectFit: 'cover', borderRadius: '10px', border: 1, borderColor: 'divider', flex: 'none' }} />
+                  )}
+                  <Box sx={{ flex: 1, minWidth: 180, textAlign: 'start' }}>
+                    <Typography fontWeight={700}>{qu.title}</Typography>
+                    <Box sx={{ display: 'flex', gap: 0.5, mt: 0.5, flexWrap: 'wrap' }}>
+                      {qu.mutilple && <Chip size="small" label="اختيار متعدد" />}
+                      {qu.image && <Chip size="small" color="success" label="صورة مرفقة" />}
+                    </Box>
+                    {qu.require_image && !qu.image && (
+                      <Typography variant="caption" color="error" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5 }}>
+                        <WarningAmber fontSize="inherit" /> يجب إضافة صورة لهذا السؤال
+                      </Typography>)}
+                  </Box>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                    <QuestionImageButton question={qu} onUploaded={onChange} />
+                    <IconButton size="small" color="error" onClick={() => setDelQuestion(qu)} aria-label="حذف السؤال">
+                      <DeleteOutline fontSize="small" />
+                    </IconButton>
+                  </Box>
+                </Box>
+
+                {/* answers: [dot] [text] [delete] */}
+                {respsOf(qu).map(r => {
+                  const correct = isTrue(r.correct);
+                  const hasJustification = r.justification != null && String(r.justification).trim() !== '';
+                  return (
+                    <Box key={r.id}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: correct ? 'success.main' : 'text.disabled', flex: 'none' }} />
+                        <Typography sx={{ flex: 1, textAlign: 'start', color: correct ? 'success.dark' : 'text.secondary' }}>{r.title}</Typography>
+                        <IconButton size="small" color="error" onClick={() => setDelResponse(r)} aria-label="حذف الإجابة">
+                          <DeleteOutline sx={{ fontSize: 14 }} />
+                        </IconButton>
+                      </Box>
+                      {hasJustification && (
+                        <Box sx={{ mt: 0.5, p: 1, borderRadius: '10px', bgcolor: alpha(correct ? theme.palette.success.main : theme.palette.error.main, 0.1) }}>
+                          <Typography variant="body2" color={correct ? 'success.dark' : 'error.dark'}>
+                            التبرير: {String(r.justification).trim()}
+                          </Typography>
+                        </Box>
+                      )}
+                    </Box>
+                  );
+                })}
+              </Box>
+            ))}
+          </AccordionDetails>
+        </Accordion>
       ))}
 
       {form && (
         <QcmJsonDialog
-          courseId={courseId} mode={form.mode} initial={form.initial}
+          courseId={courseId} mode={form.mode} initial={form.initial} existing={qcms || NO_QCMS}
           onClose={() => setForm(null)}
           onSaved={() => { setForm(null); onChange(); }}
         />)}
@@ -490,7 +834,7 @@ export default function CourseDetails() {
   const [err, setErr] = useState(null);
   const [edit, setEdit] = useState(false);
   const [del, setDel] = useState(false);
-  const [tab, setTab] = useState(0); // 0 = المصادر (resources) | 1 = QCM
+  const [tab, setTab] = useState(0); // 0 = PDF | 1 = فيديو | 2 = QCM | 3 = موارد
 
   const load = useCallback(async () => {
     try {

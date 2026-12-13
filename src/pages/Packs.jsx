@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Typography, Button, Paper, Chip, Skeleton, Alert, IconButton, Dialog, DialogTitle, DialogContent, DialogActions, MenuItem, Checkbox, TextField } from '@mui/material';
-import { Add, EditOutlined, DeleteOutline, PhotoCamera } from '@mui/icons-material';
+import { Box, Typography, Button, Paper, Chip, Skeleton, Alert, IconButton, Dialog, DialogTitle, DialogContent, DialogActions, MenuItem, Checkbox, TextField, InputAdornment } from '@mui/material';
+import { Add, EditOutlined, DeleteOutline, PhotoCamera, Search, Clear } from '@mui/icons-material';
 import { api, unwrap, errMsg, mediaUrl } from '../api';
 import { useApp } from '../ctx';
 import { Confirm, Fld } from '../ui';
@@ -291,7 +291,29 @@ export default function Packs() {
   const [form, setForm] = useState(null);     // null | { pack }
   const [view, setView] = useState(null);
   const [del, setDel] = useState(null);
+  const [selF, setSelF] = useState(null);
+  const [q, setQ] = useState('');
+  const [showAll, setShowAll] = useState(false);
   const filierNames = useMemo(() => { const m = {}; matieres.forEach(x => { if (x.filier_id != null) m[x.filier_id] = x.filier; }); return m; }, [matieres]);
+  const filieres = useMemo(() => {
+    const groups = new Map();
+    (packs || []).forEach(p => {
+      const id = filierIdOf(p);
+      const name = p.filier?.name ?? p.filierName ?? filierNames[id] ?? `#${id}`;
+      if (!groups.has(String(id))) groups.set(String(id), { id, name });
+    });
+    return [...groups.values()];
+  }, [packs, filierNames]);
+  const query = q.trim().toLowerCase();
+  const searching = query !== '';
+  const selectedFilier = filieres.find(x => String(x.id) === String(selF)) ?? filieres[0];
+  const visiblePacks = useMemo(() => (packs || []).filter(p => {
+    if (searching) {
+      const filierName = p.filier?.name ?? p.filierName ?? filierNames[filierIdOf(p)];
+      return [p.title, p.description, filierName].filter(Boolean).join(' ').toLowerCase().includes(query);
+    }
+    return showAll || String(filierIdOf(p)) === String(selectedFilier?.id);
+  }), [packs, filierNames, query, searching, showAll, selectedFilier]);
 
   const load = useCallback(() => api.get('/packs/me')
     .then(r => { setPacks(flattenPacks(unwrap(r))); setErr(null); })
@@ -321,8 +343,56 @@ export default function Packs() {
           <Typography color="text.secondary" mb={2}>لا توجد حزم بعد. ابدأ بإنشاء حزمتك الأولى.</Typography>
           <Button variant="contained" startIcon={<Add />} onClick={() => setForm({ pack: null })}>إنشاء باقة</Button>
         </Paper>)}
+      {!!packs?.length && (
+        <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
+          <TextField
+            value={q}
+            onChange={e => setQ(e.target.value)}
+            placeholder="ابحث باسم الباقة أو الشعبة..."
+            sx={{ flex: 1, minWidth: 240 }}
+            InputProps={{
+              startAdornment: <InputAdornment position="start"><Search fontSize="small" color="action" /></InputAdornment>,
+              endAdornment: q ? (
+                <InputAdornment position="end">
+                  <IconButton size="small" onClick={() => setQ('')} aria-label="مسح البحث"><Clear fontSize="small" /></IconButton>
+                </InputAdornment>
+              ) : null,
+            }}
+          />
+          <Button
+            variant={showAll ? 'contained' : 'outlined'}
+            sx={{ borderRadius: '12px', fontWeight: 700, ...(showAll ? {} : { color: 'text.primary', borderColor: 'divider' }), flex: 'none' }}
+            disabled={searching}
+            onClick={() => setShowAll(s => !s)}
+          >
+            {showAll ? 'عرض حسب الشعبة' : 'عرض كل الباقات'}
+          </Button>
+        </Box>
+      )}
+      {!!packs?.length && !searching && !showAll && (
+        <Box>
+          <Typography variant="body2" color="text.secondary" fontWeight={600} mb={1}>الشعبة</Typography>
+          <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+            {filieres.map(x => (
+              <Button
+                key={String(x.id)}
+                variant={String(x.id) === String(selectedFilier?.id) ? 'contained' : 'outlined'}
+                sx={{ borderRadius: '12px', fontWeight: 700, ...(String(x.id) === String(selectedFilier?.id) ? {} : { color: 'text.primary', borderColor: 'divider' }) }}
+                onClick={() => setSelF(x.id)}
+              >
+                {x.name}
+              </Button>
+            ))}
+          </Box>
+        </Box>
+      )}
+      {!!packs?.length && !visiblePacks.length && (
+        <Paper sx={{ p: 3, textAlign: 'center', borderRadius: '28px', boxShadow: 'none' }}>
+          <Typography color="text.secondary">{searching ? 'لا توجد نتائج مطابقة لبحثك.' : 'لا توجد باقات في هذه الشعبة.'}</Typography>
+        </Paper>
+      )}
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 2.5 }}>
-        {packs?.map((p, i) => (
+        {visiblePacks.map((p, i) => (
           <PackCard key={p.id ?? i} p={p}
             filierName={p.filier?.name ?? p.filierName ?? filierNames[filierIdOf(p)]}
             onItems={() => setView(p)} onEdit={() => setForm({ pack: p })} onDelete={() => setDel(p)} />))}

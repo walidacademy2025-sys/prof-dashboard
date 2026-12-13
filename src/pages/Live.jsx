@@ -4,7 +4,7 @@ import { Add, EditOutlined, DeleteOutline, OpenInNew } from '@mui/icons-material
 import { api, unwrap, errMsg } from '../api';
 import { useApp } from '../ctx';
 import { Confirm, Fld } from '../ui';
-import { isFree } from '../Courseform';
+import { isFree, useTeacherId } from '../Courseform';
 import { useMyCourses } from '../myCourses';
 
 // ============================================================================
@@ -99,9 +99,11 @@ function LiveDialog({ live, courses, onClose, onSaved }) {
 
 export default function Live() {
   const { notify } = useApp();
+  const teacherId = useTeacherId();
   const { courses, loading, reload } = useMyCourses();
   const [extra, setExtra] = useState([]);
   const [loadingLives, setLoadingLives] = useState(false);
+  const [notifying, setNotifying] = useState(null);
   const [form, setForm] = useState(null);     // null | { live }
   const [del, setDel] = useState(null);
 
@@ -144,6 +146,24 @@ export default function Live() {
     try { await api.delete(`/courses/live/${l.id}`); notify('تم حذف البث'); refresh(); } catch (e) { notify(errMsg(e), 'error'); }
   };
 
+  const notifyStarting = async live => {
+    const liveKey = live.id ?? live.course_id ?? live.title;
+    if (notifying != null) return;
+    try {
+      setNotifying(liveKey);
+      const courseId = Number(live.course_id);
+      await api.post('/courses/live/notify-starting', {
+        course_id: Number.isInteger(courseId) && courseId > 0 ? courseId : null,
+        teacher_id: teacherId,
+      });
+      notify('تم إرسال إشعار بدء البث');
+    } catch (e) {
+      notify(errMsg(e), 'error');
+    } finally {
+      setNotifying(null);
+    }
+  };
+
   return (
     <Box sx={{ display: 'grid', gap: 3 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
@@ -159,6 +179,9 @@ export default function Live() {
       <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 2.5 }}>
         {lives.map((l, i) => {
           const lf = liveFree(l);
+          const startTime = l.startAt ? new Date(l.startAt).getTime() : NaN;
+          const timeUntilStart = startTime - Date.now();
+          const canNotifyStarting = Number.isFinite(startTime) && timeUntilStart >= 0 && timeUntilStart < 12 * 60 * 60 * 1000;
           return (
             <Paper key={l.id ?? `c${l.course_id}-${i}`} sx={{ p: 2.5, borderRadius: '28px', boxShadow: 'none', display: 'grid', gap: 1.5, alignContent: 'start' }}>
               <Typography sx={{ fontWeight: 800, fontSize: 18, lineHeight: 1.5 }}>{l.title}</Typography>
@@ -172,6 +195,16 @@ export default function Live() {
                 <Typography variant="body2" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                   <i className="fa-regular fa-clock" aria-hidden="true" /> {fmtStartAt(l.startAt)}
                 </Typography>)}
+              {canNotifyStarting && (
+                <Button
+                  variant="outlined"
+                  onClick={() => notifyStarting(l)}
+                  disabled={notifying != null}
+                  fullWidth
+                >
+                  {notifying === (l.id ?? l.course_id ?? l.title) ? '...' : 'إشعار بدء البث'}
+                </Button>
+              )}
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 <Button variant="contained" fullWidth component="a" href={l.link} target="_blank" rel="noreferrer" startIcon={<OpenInNew />} disabled={!l.link}>فتح الرابط</Button>
                 <IconButton onClick={() => setForm({ live: l })} aria-label="تعديل"><EditOutlined /></IconButton>
